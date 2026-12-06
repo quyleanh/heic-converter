@@ -1,9 +1,32 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import createLibheif from "../_site/libheif/libheif.js";
+import { copyFile, readFile, rm } from "node:fs/promises";
 
 const wasmBinary = new Uint8Array(
   await readFile(new URL("../_site/libheif/libheif.wasm", import.meta.url)),
+);
+
+// The generated libheif.js is an ES module. Load a temporary .mjs copy so the
+// repository does not need a package.json with "type": "module", which breaks
+// Emscripten's autoconf run tests during the build.
+const source = new URL("../_site/libheif/libheif.js", import.meta.url);
+const temporary = new URL(
+  "../_site/libheif/libheif.smoke-test.mjs",
+  import.meta.url,
+);
+
+await copyFile(source, temporary);
+
+let createLibheif;
+try {
+  ({ default: createLibheif } = await import(temporary.href));
+} finally {
+  await rm(temporary, { force: true });
+}
+
+assert.equal(
+  typeof createLibheif,
+  "function",
+  "libheif.js has no default export",
 );
 
 const module = await createLibheif({ wasmBinary });
