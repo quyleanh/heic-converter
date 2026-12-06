@@ -1,71 +1,60 @@
-name: Build libheif WASM and deploy Pages
-env:
-  LIBHEIF_VERSION: v1.23.4
-  EMSCRIPTEN_VERSION: 6.0.9
+name: Build site and deploy Pages
+
 on:
-  push: { branches: [main] }
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
-permissions: { contents: read, pages: write, id-token: write }
-concurrency: { group: pages, cancel-in-progress: true }
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - name: Setup Emscripten
-        uses: emscripten-core/setup-emsdk@v16
+
+      - name: Read pinned libheif version
+        id: libheif
+        run: |
+          version="$(tr -d '[:space:]' < .github/libheif-version)"
+          case "$version" in
+            v[0-9]*) ;;
+            *)
+              echo "Invalid libheif version: $version"
+              exit 1
+              ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build site
+        uses: ./.github/actions/build-site
         with:
-          version: ${{ env.EMSCRIPTEN_VERSION }}
-      - name: Fetch pinned libheif source
-        run: |
-          git clone \
-          --depth 1 \
-          --branch "${LIBHEIF_VERSION}" \
-          https://github.com/strukturag/libheif.git \
-          upstream-libheif
-      - name: Build upstream Emscripten artifacts
-        working-directory: upstream-libheif
-        run: |
-          # The upstream Emscripten helper currently configures tests.
-          # Tests require Threads/pthreads, which we don't need for our
-          # single-threaded browser decoder.
-          sed -i 's/emcmake cmake /emcmake cmake -DBUILD_TESTING=OFF /' build-emscripten.sh
+          libheif_version: ${{ steps.libheif.outputs.version }}
+          emscripten_version: "6.0.9"
 
-          # Emscripten 6.x needs the C++ runtime during libheif's final link.
-          export EMCC_CFLAGS="-sDEFAULT_TO_CXX=1"
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
 
-          mkdir buildjs
-          cd buildjs
-
-          USE_WASM=1 \
-          USE_ES6=1 \
-          ../build-emscripten.sh ..
-      - name: Stage GitHub Pages site
-        run: |
-          mkdir -p _site/libheif
-
-          cp index.html _site/
-          cp app.js _site/
-          cp style.css _site/
-
-          cp upstream-libheif/buildjs/libheif.js \
-            _site/libheif/libheif.js
-
-          cp upstream-libheif/buildjs/libheif.wasm \
-            _site/libheif/libheif.wasm
-
-          echo "=== GitHub Pages artifact ==="
-          find _site -type f -print
-
-          echo "=== Artifact sizes ==="
-          du -h _site/libheif/*
-      - uses: actions/upload-pages-artifact@v5
-        with: { path: _site }
   deploy:
-    environment:
-      { name: github-pages, url: "${{ steps.deployment.outputs.page_url }}" }
-    runs-on: ubuntu-26.04
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
+    runs-on: ubuntu-26.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy
         id: deployment

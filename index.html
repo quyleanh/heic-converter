@@ -1,1 +1,161 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Private browser-only HEIC/HEIF to JPEG/PNG converter"><title>HEIC Converter</title><link rel="stylesheet" href="style.css"></head><body><main><header><h1>HEIC Converter</h1><p>Convert HEIC/HEIF to JPEG or PNG. Your images stay on your device.</p></header><section id="drop" tabindex="0"><strong>Drop HEIC / HEIF files here</strong><span>or</span><label class="btn">Browse<input id="files" type="file" accept=".heic,.heif,image/heic,image/heif" multiple hidden></label></section><section class="controls"><label>Output <select id="format"><option value="image/jpeg">JPEG</option><option value="image/png">PNG</option></select></label><label id="quality-row">JPEG quality <input id="quality" type="range" min="50" max="100" value="90"><b id="q">90%</b></label></section><div id="status" role="status"></div><section id="results"></section><footer>🔒 Local processing • no upload endpoint • powered by libheif/WASM</footer></main><script type="module" src="app.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>HEIC to JPG &amp; PNG Converter — Free &amp; Private</title>
+    <meta
+      name="description"
+      content="Convert HEIC/HEIF photos from iPhone to JPG or PNG right in your browser. Free, fast, and private — images are never uploaded."
+    />
+    <link rel="canonical" href="https://quyleanh.github.io/heic-converter/" />
+
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="theme-color"
+      content="#f4f7fb"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#0b1220"
+      media="(prefers-color-scheme: dark)"
+    />
+
+    <meta property="og:type" content="website" />
+    <meta
+      property="og:title"
+      content="HEIC to JPG &amp; PNG Converter — Free &amp; Private"
+    />
+    <meta
+      property="og:description"
+      content="Convert HEIC/HEIF photos to JPG or PNG in your browser. No uploads, no accounts."
+    />
+    <meta property="og:url" content="https://quyleanh.github.io/heic-converter/" />
+    <meta property="og:site_name" content="HEIC Converter" />
+    <meta name="twitter:card" content="summary" />
+    <meta
+      name="twitter:title"
+      content="HEIC to JPG &amp; PNG Converter"
+    />
+    <meta
+      name="twitter:description"
+      content="Free, private HEIC/HEIF converter that runs entirely in your browser."
+    />
+
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <header class="hero">
+        <p class="badge">100% local · no uploads</p>
+        <h1>HEIC to JPG &amp; PNG</h1>
+        <p class="subtitle">
+          A free HEIC/HEIF converter that runs entirely in your browser. Your
+          photos never leave your device.
+        </p>
+      </header>
+
+      <section class="drop" id="drop" aria-labelledby="drop-title">
+        <svg
+          class="drop-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          aria-hidden="true"
+        >
+          <path
+            d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"
+            stroke-linecap="round"
+          />
+        </svg>
+        <h2 id="drop-title">Drop HEIC or HEIF files here</h2>
+        <p class="hint">or</p>
+        <button class="btn" id="browse" type="button">Choose files</button>
+        <p class="hint">JPG or PNG · batch conversion</p>
+        <input
+          id="files"
+          type="file"
+          accept=".heic,.heif,.hif,image/heic,image/heif"
+          aria-label="Choose HEIC or HEIF files"
+          multiple
+          hidden
+        />
+      </section>
+
+      <section class="controls" aria-label="Conversion settings">
+        <fieldset class="segmented">
+          <legend>Output format</legend>
+          <label>
+            <input type="radio" name="format" value="image/jpeg" checked />
+            <span>JPG</span>
+          </label>
+          <label>
+            <input type="radio" name="format" value="image/png" />
+            <span>PNG</span>
+          </label>
+        </fieldset>
+
+        <div class="quality" id="quality-row">
+          <label for="quality">JPG quality</label>
+          <input
+            id="quality"
+            type="range"
+            min="50"
+            max="100"
+            step="1"
+            value="90"
+          />
+          <output id="q" for="quality">90%</output>
+        </div>
+      </section>
+
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+
+      <section id="results-wrap" hidden aria-labelledby="results-title">
+        <div class="results-head">
+          <p id="summary"></p>
+          <div class="actions">
+            <button
+              class="btn ghost"
+              id="reconvert"
+              type="button"
+              title="Convert the last selected files again with the current settings"
+            >
+              Re-convert
+            </button>
+            <button class="btn ghost" id="clear" type="button">Clear</button>
+          </div>
+        </div>
+        <h2 id="results-title" class="visually-hidden">Converted files</h2>
+        <div id="results"></div>
+      </section>
+
+      <footer>
+        <p>No uploads. No accounts. No tracking. Everything stays on your device.</p>
+        <p>
+          <a href="https://github.com/quyleanh/heic-converter">Source on GitHub</a>
+          · Powered by
+          <a href="https://github.com/strukturag/libheif">libheif</a> and
+          WebAssembly
+        </p>
+      </footer>
+    </main>
+
+    <noscript>
+      <p class="noscript">
+        This converter needs JavaScript. Enable it and reload the page.
+      </p>
+    </noscript>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

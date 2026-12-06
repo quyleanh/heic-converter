@@ -1,0 +1,140 @@
+name: Check for libheif updates
+
+on:
+  schedule:
+    # Weekly, Monday 04:17 UTC.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and smoke-test the candidate without opening a pull request
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: libheif-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository == 'quyleanh/heic-converter'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Resolve latest libheif release
+        id: versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current="$(tr -d '[:space:]' < .github/libheif-version)"
+          latest="$(gh api repos/strukturag/libheif/releases/latest --jq .tag_name)"
+
+          case "$current" in
+            v[0-9]*) ;;
+            *)
+              echo "Invalid current libheif version: $current"
+              exit 1
+              ;;
+          esac
+
+          case "$latest" in
+            v[0-9]*) ;;
+            *)
+              echo "Invalid latest libheif version: $latest"
+              exit 1
+              ;;
+          esac
+
+          if [ "$latest" = "$current" ]; then
+            status="up-to-date"
+          elif [ "$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -n1)" != "$latest" ]; then
+            status="pinned-newer"
+          else
+            status="update"
+          fi
+
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### libheif update check"
+            echo ""
+            echo "| | Version |"
+            echo "| --- | --- |"
+            echo "| Pinned | \`$current\` |"
+            echo "| Latest | \`$latest\` |"
+            echo "| Result | \`$status\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Pinned: $current"
+          echo "Latest: $latest"
+          echo "Status: $status"
+
+      - name: Build and smoke-test candidate
+        if: steps.versions.outputs.status == 'update'
+        uses: ./.github/actions/build-site
+        with:
+          libheif_version: ${{ steps.versions.outputs.latest }}
+          emscripten_version: "6.0.9"
+
+      - name: Open or update pull request
+        if: steps.versions.outputs.status == 'update' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT: ${{ steps.versions.outputs.current }}
+          LATEST: ${{ steps.versions.outputs.latest }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          branch="chore/libheif-${LATEST}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          printf '%s\n' "$LATEST" > .github/libheif-version
+
+          git add .github/libheif-version
+          if git diff --cached --quiet; then
+            echo "The pinned version is already ${LATEST}; nothing to commit."
+            exit 0
+          fi
+
+          git commit -m "chore: update libheif to ${LATEST}"
+          git push --force origin "$branch"
+
+          title="chore: update libheif to ${LATEST}"
+          body="$(cat <<EOF
+          Automated libheif update from ${CURRENT} to ${LATEST}.
+
+          - Release notes: https://github.com/strukturag/libheif/releases/tag/${LATEST}
+          - Candidate build and decoder smoke test: ${RUN_URL}
+
+          The candidate was built with Emscripten and passed the decoder smoke test before this pull request was opened. Merging it rebuilds and redeploys the site from the pinned version.
+          EOF
+          )"
+
+          existing="$(gh pr list --head "$branch" --state all --json number --jq '.[0].number // empty')"
+
+          if [ -z "$existing" ]; then
+            gh pr create \
+              --base main \
+              --head "$branch" \
+              --title "$title" \
+              --body "$body"
+            exit 0
+          fi
+
+          state="$(gh pr view "$existing" --json state --jq .state)"
+          if [ "$state" = "CLOSED" ]; then
+            gh pr reopen "$existing"
+          fi
+
+          gh pr edit "$existing" --title "$title" --body "$body"

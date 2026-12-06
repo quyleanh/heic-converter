@@ -1,0 +1,101 @@
+name: Build HEIC converter site
+description: Build libheif with Emscripten, stage the static site, and run the decoder smoke test.
+
+inputs:
+  libheif_version:
+    description: libheif release tag to build, for example v1.23.7
+    required: true
+  emscripten_version:
+    description: Emscripten SDK version
+    required: false
+    default: "6.0.9"
+
+runs:
+  using: composite
+  steps:
+    - name: Validate libheif version
+      shell: bash
+      env:
+        LIBHEIF_VERSION: ${{ inputs.libheif_version }}
+      run: |
+        case "$LIBHEIF_VERSION" in
+          v[0-9]*) ;;
+          *)
+            echo "Invalid libheif version: $LIBHEIF_VERSION"
+            exit 1
+            ;;
+        esac
+
+    - name: Setup Emscripten
+      uses: emscripten-core/setup-emsdk@v16
+      with:
+        version: ${{ inputs.emscripten_version }}
+
+    - name: Fetch pinned libheif source
+      shell: bash
+      env:
+        LIBHEIF_VERSION: ${{ inputs.libheif_version }}
+      run: |
+        git clone \
+          --depth 1 \
+          --branch "${LIBHEIF_VERSION}" \
+          https://github.com/strukturag/libheif.git \
+          upstream-libheif
+
+    - name: Build upstream Emscripten artifacts
+      shell: bash
+      working-directory: upstream-libheif
+      env:
+        EMCC_CFLAGS: "-sDEFAULT_TO_CXX=1"
+      run: |
+        # The upstream Emscripten helper currently configures tests.
+        # Tests require Threads/pthreads, which we don't need for our
+        # single-threaded browser decoder.
+        sed -i 's/emcmake cmake /emcmake cmake -DBUILD_TESTING=OFF /' build-emscripten.sh
+
+        # Emscripten 6.x needs the C++ runtime during libheif's final link.
+        mkdir buildjs
+        cd buildjs
+
+        USE_WASM=1 \
+        USE_ES6=1 \
+        ../build-emscripten.sh ..
+
+    - name: Stage GitHub Pages site
+      shell: bash
+      run: |
+        mkdir -p _site/libheif
+
+        cp index.html _site/
+        cp app.js _site/
+        cp style.css _site/
+        cp favicon.svg _site/
+
+        cp upstream-libheif/buildjs/libheif.js _site/libheif/libheif.js
+        cp upstream-libheif/buildjs/libheif.wasm _site/libheif/libheif.wasm
+
+        echo "=== GitHub Pages artifact ==="
+        find _site -type f -print
+
+        echo "=== Artifact sizes ==="
+        du -h _site/libheif/*
+
+    - name: Verify staged site
+      shell: bash
+      run: |
+        for file in index.html app.js style.css favicon.svg \
+          libheif/libheif.js libheif/libheif.wasm; do
+          test -s "_site/$file" || { echo "Missing _site/$file"; exit 1; }
+        done
+
+        magic=$(head -c 4 _site/libheif/libheif.wasm | od -An -tx1 | tr -d ' \n')
+        test "$magic" = "0061736d" || {
+          echo "libheif.wasm is not a WebAssembly module"
+          exit 1
+        }
+
+    - name: Smoke test decoder
+      shell: bash
+      run: |
+        node --version
+        node test/smoke.mjs

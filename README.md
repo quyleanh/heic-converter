@@ -4,6 +4,8 @@ A fast, private, browser-based **HEIC/HEIF to JPEG/PNG converter** powered by [l
 
 **Live demo:** https://quyleanh.github.io/heic-converter/
 
+[![Build site and deploy Pages](https://github.com/quyleanh/heic-converter/actions/workflows/pages.yml/badge.svg)](https://github.com/quyleanh/heic-converter/actions/workflows/pages.yml)
+
 Images are decoded **locally in your browser**. The application does not need a conversion server and does not upload selected image files.
 
 ## Features
@@ -13,15 +15,21 @@ Images are decoded **locally in your browser**. The application does not need a 
 - Batch file selection
 - Drag and drop
 - JPEG quality control
-- Image preview
-- Original and converted file-size comparison
+- Image preview with dimensions and file-size comparison
+- Clear results or re-convert with different settings
+- Transparent HEIC images stay transparent in PNG
+- Transparent areas are flattened onto white when exporting JPEG
+- Friendly messages for damaged, empty, or unsupported files
+- Uses the primary image from multi-image HEIF files
+- Light and dark theme
 - Runs entirely in the browser
 - No backend server required
 - No image upload required
 - Static hosting on GitHub Pages
 - Open-source libheif HEIC decoder
 - WebAssembly-based decoding
-- Automatic build and deployment with GitHub Actions
+- Automatic build, sanity check, and deployment with GitHub Actions
+- Automated libheif update pull requests with a decoder smoke test
 
 ## How it works
 
@@ -70,8 +78,9 @@ The browser downloads the application itself, including:
 index.html
 app.js
 style.css
-libheif.js
-libheif.wasm
+favicon.svg
+libheif/libheif.js
+libheif/libheif.wasm
 ```
 
 Downloading the decoder is not the same as uploading the user's image.
@@ -85,13 +94,25 @@ heic-converter/
 ├── index.html
 ├── app.js
 ├── style.css
+├── favicon.svg
+├── package.json
+├── test/
+│   ├── smoke.mjs
+│   └── fixtures/
 ├── README.md
 ├── LICENSE
 ├── .gitignore
 └── .github/
+    ├── libheif-version
+    ├── actions/
+    │   └── build-site/
+    │       └── action.yml
     └── workflows/
-        └── pages.yml
+        ├── pages.yml
+        └── libheif-update.yml
 ```
+
+`.github/libheif-version` is the single source of truth for the libheif release used by the production build.
 
 The repository does not contain the complete source for libheif, libde265, or Emscripten. They are obtained at build time by GitHub Actions.
 
@@ -105,7 +126,8 @@ GitHub Actions runner
 ├── your repository
 |   ├── index.html
 |   ├── app.js
-|   └── style.css
+|   ├── style.css
+|   └── favicon.svg
 |
 ├── Emscripten SDK
 |   ├── emcc
@@ -127,6 +149,7 @@ _site/
 ├── index.html
 ├── app.js
 ├── style.css
+├── favicon.svg
 └── libheif/
     ├── libheif.js
     └── libheif.wasm
@@ -163,6 +186,8 @@ Source: GitHub Actions
 
 Do not use `Deploy from a branch`, because this project first needs GitHub Actions to compile libheif to WebAssembly.
 
+The scheduled libheif update workflow is restricted to the canonical repository. In a fork, update `.github/libheif-version` manually, or remove the repository guard in `.github/workflows/libheif-update.yml`.
+
 ## 3. Run the workflow
 
 The workflow is located at:
@@ -195,6 +220,9 @@ https://quyleanh.github.io/heic-converter/
 Checkout repository
        |
        v
+Read .github/libheif-version
+       |
+       v
 Install Emscripten SDK
        |
        v
@@ -216,76 +244,130 @@ libheif.js + libheif.wasm
 Create _site/
        |
        v
-Upload Pages artifact
+Verify required artifacts + WASM magic bytes
        |
        v
-Deploy GitHub Pages
+Decode smoke test (normal, rotated, alpha)
+       |
+       v
+Upload Pages artifact (main only)
+       |
+       v
+Deploy GitHub Pages (main only)
 ```
 
-## Updating libheif
+Pull requests run the same build and smoke test, but never deploy. This means an incompatible libheif release cannot replace the live site: the deployment only happens after the build and decoder checks pass on `main`.
 
-Use a **pinned libheif release** instead of automatically tracking `master`.
+## Automated libheif updates
 
-Look in `.github/workflows/pages.yml` for a command similar to:
-
-```bash
-git clone --depth 1 --branch v1.23.4 \
-  https://github.com/strukturag/libheif.git upstream-libheif
-```
-
-This means the site currently builds against libheif `v1.23.4`.
-
-If a future release is `v1.24.0`, change:
+The live site uses a pinned libheif release. A separate scheduled workflow, `.github/workflows/libheif-update.yml`, checks upstream every Monday:
 
 ```text
-v1.23.4
+Read pinned version
+       |
+       v
+Ask GitHub for the latest libheif release
+       |
+       v
+Same or older? ---- yes ----> stop
+       |
+       no
+       v
+Build candidate with Emscripten
+       |
+       v
+Run decoder smoke test
+       |
+       v
+Pass? ---- no ----> workflow fails, no PR, site unchanged
+       |
+       yes
+       v
+Open/update a pull request that bumps .github/libheif-version
 ```
 
-to:
+The smoke test in `test/smoke.mjs` checks that the generated module still exposes `HeifDecoder`/`HeifImage` and decodes three synthetic fixtures:
+
+- a normal 800x600 image,
+- a 90°-rotated image that must decode to 600x800,
+- an image with an alpha channel and known transparent/opaque pixels.
+
+If upstream changes its Emscripten build process or JavaScript wrapper, the candidate build or smoke test fails before a pull request is opened. When the pull request is merged, `pages.yml` rebuilds and tests the new version again before deploying.
+
+### Repository setting for update PRs
+
+The scheduled workflow uses the repository's `GITHUB_TOKEN` to open pull requests. In the repository settings, enable:
 
 ```text
-v1.24.0
+Settings -> Actions -> General -> Workflow permissions
+[ ] Read and write permissions
+[x] Allow GitHub Actions to create and approve pull requests
 ```
 
-Then commit and push:
+If that option is unavailable, use a fine-grained personal access token instead, or run the workflow manually and create the pull request yourself.
+
+Because the pull request is opened with `GITHUB_TOKEN`, GitHub may not start a separate pull-request workflow for it. The candidate build and smoke test already ran in the update workflow and are linked from the pull request; merging the pull request triggers a fresh build and smoke test before deployment.
+
+You can run the update check manually from **Actions -> Check for libheif updates -> Run workflow**. Enable `dry_run` to build and smoke-test the latest release without opening a pull request.
+
+## Updating libheif manually
+
+The pinned release is stored in one place:
+
+```text
+.github/libheif-version
+```
+
+It currently contains `v1.23.7`. To move to another release, change that file and open a pull request:
 
 ```bash
-git add .github/workflows/pages.yml
-git commit -m "Update libheif to v1.24.0"
+printf 'v1.24.0\n' > .github/libheif-version
+git add .github/libheif-version
+git commit -m "chore: update libheif to v1.24.0"
 git push
 ```
 
-GitHub Actions will rebuild and redeploy the site automatically.
+A push to `main` triggers the build, smoke test, and deployment. Use the automated update workflow when possible; it performs the candidate build and smoke test before creating the pull request.
+
+Do not track upstream `master`. New libheif releases may change the Emscripten build script or the JavaScript wrapper, and the smoke test exists to catch that before deployment.
 
 ### Test after updating libheif
 
-Do not blindly track upstream `master`. After changing the pinned release, verify:
+The automated checks cover the decoder path:
 
 ```text
-[ ] GitHub Actions succeeds
-[ ] GitHub Pages deploys
-[ ] libheif.js loads
-[ ] libheif.wasm loads
+[x] libheif and libde265 compile with Emscripten
+[x] libheif.js and libheif.wasm are present
+[x] libheif.wasm starts with the WebAssembly magic bytes
+[x] HeifDecoder and HeifImage are exported
+[x] a normal 800x600 HEIC decodes
+[x] a 90-degree-rotated HEIC decodes to 600x800
+[x] an HEIC with an alpha channel decodes correctly
+```
+
+Before merging a libheif update, also verify in a browser:
+
+```text
 [ ] iPhone HEIC files convert
 [ ] Multiple files convert
 [ ] JPEG output works
 [ ] PNG output works
 [ ] JPEG quality control works
-[ ] Preview works
-[ ] Download works
+[ ] Preview and Download work
+[ ] Browser Console has no errors
 ```
 
-Ideally test files from more than one device or iOS version.
+Ideally test files from more than one device or iOS version. The smoke test deliberately uses tiny synthetic fixtures; it is a compatibility check, not a replacement for real-device testing.
 
-A future libheif release may change its Emscripten build process or JavaScript API. If that happens, the workflow or `app.js` may need to be updated.
+A future libheif release may change its Emscripten build process or JavaScript API. If that happens, the build action or `app.js` may need to be updated.
 
 ## Emscripten compatibility notes
 
-This project's workflow contains a small amount of compatibility handling for the browser build.
+The shared build action, `.github/actions/build-site/action.yml`, contains a small amount of compatibility handling for the browser build.
 
 ### Disable upstream tests
 
-For this static browser decoder, upstream unit tests are not required. The workflow disables them using:
+For this static browser decoder, upstream unit tests are not required. The build action disables them using:
 
 ```text
 BUILD_TESTING=OFF
@@ -295,7 +377,7 @@ This also avoids native thread-detection requirements that can be inappropriate 
 
 ### C++ final link
 
-libheif is written in C++, so the final Emscripten link needs the C++ runtime. The workflow currently handles this using the Emscripten C++ linker setting required by the toolchain used for this build.
+libheif is written in C++, so the final Emscripten link needs the C++ runtime. The build action currently handles this using the Emscripten C++ linker setting required by the toolchain used for this build.
 
 When upgrading libheif or Emscripten, review these compatibility adjustments because a future upstream release may no longer require them.
 
@@ -437,6 +519,19 @@ libheif/libheif.js
 libheif/libheif.wasm
 ```
 
+### Run the decoder smoke test
+
+The smoke test reads the staged site, not the root `libheif/` directory. After copying the artifacts, stage them and run:
+
+```bash
+mkdir -p _site/libheif
+cp index.html app.js style.css favicon.svg _site/
+cp libheif/libheif.js libheif/libheif.wasm _site/libheif/
+npm test
+```
+
+There are no dependencies to install. The test requires Node.js 20 or newer and the three fixtures in `test/fixtures/`.
+
 # Troubleshooting
 
 ## `libheif.wasm` returns 404
@@ -496,38 +591,48 @@ HEIC encoding is not required. JPEG and PNG output are produced by the browser C
 
 ## `/favicon.ico` returns 404
 
-A Console message such as:
+The site now declares `favicon.svg`, so modern browsers request that file instead. A stale `/favicon.ico` request in the Console does not affect image conversion.
 
-```text
-GET /favicon.ico 404
-```
+# Known limitations
 
-does not affect image conversion. It simply means no favicon has been provided yet.
+- Output is 8-bit through the browser Canvas API. HDR or wide-gamut HEIC photos may look slightly different after conversion.
+- EXIF metadata, GPS location, and capture dates are not copied to the output files.
+- Extremely large images may hit a browser's canvas size or memory limit. The app reports a friendly error instead of failing silently.
+- HEIF files that rely on codecs not compiled into the build (for example, AV1) cannot be decoded.
+- The first conversion downloads the decoder (`libheif.js` and `libheif.wasm`) and can take a moment on a slow connection.
 
 # Security
 
 Image parsers process untrusted binary input, so keep libheif reasonably current and monitor upstream security releases.
 
-However, do not blindly update production to every new commit. A safer procedure is:
+However, do not blindly update production to every new commit. The automated update workflow uses this procedure:
 
 ```text
 New libheif release
        |
        v
-Update pinned version
+Weekly update workflow resolves it
        |
        v
-GitHub Actions build
+Build candidate with Emscripten
        |
        v
-Test representative HEIC files
+Run decoder smoke test
        |
        v
-Inspect browser Console
+Open a pull request with the version bump
        |
        v
-Keep or revert update
+Review release notes
+       |
+       v
+Merge
+       |
+       v
+pages.yml rebuilds, smoke-tests, and deploys
 ```
+
+If the candidate build or smoke test fails, no pull request is opened and the live site stays on the previous release. A failed production build never replaces the deployed site.
 
 # Licensing
 
@@ -576,10 +681,35 @@ app.js
 Browser-side conversion logic.
 
 ```text
+.github/libheif-version
+```
+
+The pinned libheif release used by production and pull-request builds.
+
+```text
+.github/actions/build-site/action.yml
+```
+
+Shared Emscripten/libheif build, staging, artifact verification, and decoder smoke test.
+
+```text
 .github/workflows/pages.yml
 ```
 
-Controls the pinned libheif version, Emscripten build, and GitHub Pages deployment.
+Builds every push and pull request; deploys to GitHub Pages only from `main`.
+
+```text
+.github/workflows/libheif-update.yml
+```
+
+Weekly check for a newer libheif release. Builds and smoke-tests the candidate before opening a pull request.
+
+```text
+test/smoke.mjs
+test/fixtures/
+```
+
+Small synthetic HEIC fixtures and the decoder compatibility test.
 
 ```text
 index.html
@@ -591,8 +721,8 @@ The web interface.
 These are generated by CI and normally should not be edited manually:
 
 ```text
-libheif.js
-libheif.wasm
+_site/libheif/libheif.js
+_site/libheif/libheif.wasm
 ```
 
-When updating libheif, change the pinned upstream release in the workflow, let GitHub Actions regenerate the artifacts, and test the resulting site before considering the upgrade complete.
+When updating libheif, change `.github/libheif-version` (or merge the automated update PR), let GitHub Actions rebuild and run the smoke test, and test the resulting site with real iPhone photos before considering the upgrade complete.
